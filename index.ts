@@ -53,6 +53,12 @@ export const preLoadService = (state: ServicesState): Promise<void> => {
         services
     } = state
 
+    /**
+     * Forwards each incoming request to the "applicationServerRequest" plugin
+     * hook and ends the response afterwards.
+     * @param request - Incoming request.
+     * @param response - Response to write to.
+     */
     const onIncomingMessage = (
         request: HTTPServerRequest, response: HTTPServerResponse
     ) => {
