@@ -22,6 +22,7 @@ import type {
 
 import {NOOP} from 'clientnode'
 import {EventEmitter, once} from 'events'
+import {createServer} from 'http'
 import {configuration, pluginAPI} from 'web-node'
 
 import {expect, test} from '@jest/globals'
@@ -56,7 +57,9 @@ test('loadService', async (): Promise<void> => {
                     port: number, host: string, started: () => void
                 ) => {
                     started()
-                }
+                },
+                off: NOOP,
+                once: NOOP
             } as unknown as HTTPServer,
             sockets: [],
             streams: []
@@ -84,7 +87,9 @@ test('loadService without host name', async (): Promise<void> => {
                     listenParameters = parameters;
 
                     (parameters[parameters.length - 1] as () => void)()
-                }
+                },
+                off: NOOP,
+                once: NOOP
             } as unknown as HTTPServer,
             sockets: [],
             streams: []
@@ -109,12 +114,49 @@ test('loadService rejects on listen error', async (): Promise<void> => {
             instance: {
                 listen: () => {
                     throw error
-                }
+                },
+                off: NOOP,
+                once: NOOP
             } as unknown as HTTPServer,
             sockets: [],
             streams: []
         }}
     })).rejects.toBe(error)
+})
+test('loadService rejects if the port is in use', async (): Promise<void> => {
+    const usedServer = createServer()
+    await new Promise<void>((resolve: () => void): void => {
+        usedServer.listen(0, '127.0.0.1', resolve)
+    })
+    const {port} = usedServer.address() as AddressInfo
+
+    try {
+        // NOTE: Listening errors are emitted asynchronously.
+        await expect(loadService({
+            configuration: {
+                ...baseConfiguration,
+                applicationServer: {
+                    ...baseConfiguration.applicationServer,
+                    hostName: '127.0.0.1',
+                    port
+                }
+            } as Configuration,
+            data: undefined,
+            hook: 'load',
+            pluginAPI,
+            plugins: [],
+            servicePromises: {} as ServicePromises,
+            services: {applicationServer: {
+                instance: createServer() as unknown as HTTPServer,
+                sockets: [],
+                streams: []
+            }}
+        })).rejects.toHaveProperty('code', 'EADDRINUSE')
+    } finally {
+        await new Promise((resolve): void => {
+            usedServer.close(resolve)
+        })
+    }
 })
 test('preLoadService', async (): Promise<void> => {
     const services: Services = {applicationServer: {

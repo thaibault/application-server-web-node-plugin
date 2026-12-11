@@ -143,12 +143,28 @@ export const loadService = ({
             resolve: (value: PluginPromises) => void,
             reject: (reason: Error) => void
         ): void => {
+            const {instance} = services.applicationServer
+            /*
+                NOTE: Listening failures (like an already used port) are
+                emitted as event and not thrown.
+            */
+            /**
+             * Rejects starting the server with given error.
+             * @param error - Error which occurred while starting to listen.
+             */
+            const onError = (error: Error): void => {
+                reject(error)
+            }
+            instance.once('error', onError)
+
             const parameters: Array<unknown> = []
 
             if (configuration.hostName)
                 parameters.push(configuration.hostName)
 
             parameters.push((): void => {
+                instance.off('error', onError)
+
                 void log.info(
                     'Starting application server to listen on port',
                     `"${String(configuration.port)}".`
@@ -158,7 +174,7 @@ export const loadService = ({
             })
 
             try {
-                services.applicationServer.instance.listen(
+                instance.listen(
                     configuration.port, ...parameters as [() => void]
                 )
             } catch (error) {
