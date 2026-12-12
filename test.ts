@@ -207,6 +207,72 @@ test('shouldExit', async (): Promise<void> => {
     expect(services).toStrictEqual({})
     expect(testValue).toStrictEqual(true)
 })
+test('survives failing request handlers', async (): Promise<void> => {
+    let failAfterHeaders = false
+    let failingStreams = 0
+    const testPluginAPI = {
+        ...pluginAPI,
+        callStack: ({data, hook}: {
+            data: {response?: {write: (chunk: string) => void}}
+            hook: string
+        }): Promise<void> => {
+            if (hook === 'applicationServerStream')
+                failingStreams += 1
+            else if (failAfterHeaders)
+                data.response?.write('partial')
+
+            return Promise.reject(new Error('test'))
+        }
+    } as unknown as typeof pluginAPI
+    const testConfiguration = {
+        ...baseConfiguration,
+        applicationServer: {...baseConfiguration.applicationServer, port: 0}
+    } as Configuration
+    const services = {} as Services
+    const state = {
+        configuration: testConfiguration,
+        data: undefined,
+        pluginAPI: testPluginAPI,
+        plugins: [],
+        services
+    }
+
+    await preLoadService({...state, hook: 'preLoad'})
+    await loadService({
+        ...state, hook: 'load', servicePromises: {} as ServicePromises
+    })
+    const server = services.applicationServer
+    const url =
+        `http://${testConfiguration.applicationServer.hostName}:` +
+        String((server.instance.address() as AddressInfo).port)
+
+    const response = await fetch(url)
+    await response.text()
+    expect(response.status).toStrictEqual(500)
+
+    // NOTE: Partially answered requests get their connection closed.
+    failAfterHeaders = true
+    await expect((async (): Promise<string> =>
+        (await fetch(url)).text()
+    )()).rejects.toThrow()
+
+    const stream = new EventEmitter() as EventEmitter & {destroy: () => void}
+    const streamClosed = once(stream, 'close')
+    stream.destroy = (): void => {
+        stream.emit('close')
+    }
+    server.instance.emit('stream', stream, {})
+    await streamClosed
+    expect(failingStreams).toStrictEqual(1)
+
+    // NOTE: The server keeps serving.
+    failAfterHeaders = false
+    expect((await fetch(url)).status).toStrictEqual(500)
+
+    await shouldExit({
+        ...state, hook: 'shouldExit', servicePromises: {} as ServicePromises
+    })
+})
 test('serve request and track connections', async (): Promise<void> => {
     const hooks: Array<string> = []
     const testPluginAPI = {

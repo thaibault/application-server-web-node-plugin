@@ -55,7 +55,9 @@ export const preLoadService = (state: ServicesState): Promise<void> => {
 
     /**
      * Forwards each incoming request to the "applicationServerRequest" plugin
-     * hook and ends the response afterwards.
+     * hook and ends the response afterwards. A failing hook never stops the
+     * server: The client gets a status code 500 if nothing has been answered
+     * yet, otherwise its connection is closed.
      * @param request - Incoming request.
      * @param response - Response to write to.
      */
@@ -71,6 +73,26 @@ export const preLoadService = (state: ServicesState): Promise<void> => {
             hook: 'applicationServerRequest'
         })
             .then(() => response.end())
+            .catch((error: unknown): void => {
+                void log.error(
+                    'Handling request',
+                    `"${request.method} ${request.url}" failed:`,
+                    error
+                )
+
+                if (!response.headersSent) {
+                    response.statusCode = 500
+                    response.end()
+                } else if (!response.writableEnded)
+                    /*
+                        NOTE: An http2 response has its own stream, an http1
+                        one is the only request on its connection.
+                    */
+                    if ((response as Partial<HTTPServerResponse>).stream)
+                        response.stream.destroy()
+                    else
+                        (request.socket as Socket | null)?.destroy()
+            })
     }
 
     const server: Server = {
@@ -106,7 +128,7 @@ export const preLoadService = (state: ServicesState): Promise<void> => {
         (stream: HTTPStream, headers: OutgoingHTTPHeaders): void => {
             server.streams.push(stream)
 
-            void pluginAPI.callStack<ServicesState<{
+            pluginAPI.callStack<ServicesState<{
                 headers: OutgoingHTTPHeaders
                 stream: HTTPStream
             }>>({
@@ -114,6 +136,12 @@ export const preLoadService = (state: ServicesState): Promise<void> => {
                 data: {headers, stream},
                 hook: 'applicationServerStream'
             })
+                .catch((error: unknown): void => {
+                    // NOTE: A failing hook never stops the server.
+                    void log.error('Handling stream failed:', error)
+
+                    stream.destroy()
+                })
 
             stream.on('close', (): Array<HTTPStream> =>
                 server.streams.splice(server.streams.indexOf(stream), 1)
