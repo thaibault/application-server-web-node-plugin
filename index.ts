@@ -220,7 +220,12 @@ export const loadService = ({
  * @returns Promise resolving to nothing.
  */
 export const shouldExit = ({services}: ServicePromisesState): Promise<void> => {
-    const {applicationServer: server} = services
+    const {applicationServer: server} =
+        services as Partial<Services> as {applicationServer?: Server}
+
+    // NOTE: The service may not have been loaded at all.
+    if (!server)
+        return Promise.resolve()
 
     return new Promise<void>((resolve: () => void) => {
         server.instance.close(() => {

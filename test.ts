@@ -273,6 +273,17 @@ test('survives failing request handlers', async (): Promise<void> => {
         ...state, hook: 'shouldExit', servicePromises: {} as ServicePromises
     })
 })
+test('shouldExit without loaded service', async (): Promise<void> => {
+    await expect(shouldExit({
+        configuration: baseConfiguration,
+        data: undefined,
+        hook: 'shouldExit',
+        pluginAPI,
+        plugins: [],
+        servicePromises: {} as ServicePromises,
+        services: {} as Services
+    })).resolves.toBeUndefined()
+})
 test('serve request and track connections', async (): Promise<void> => {
     const hooks: Array<string> = []
     const testPluginAPI = {
